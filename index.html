@@ -69,10 +69,14 @@ details summary{cursor:pointer;color:var(--mute);font-size:14px;margin-top:14px;
 .seg{display:flex;background:var(--line);border-radius:12px;padding:3px;margin-bottom:12px}.seg button{flex:1;min-height:38px;border-radius:9px;font-size:14px}.seg button[aria-pressed=true]{background:var(--card);font-weight:600}
 .banner{background:var(--acc);color:#fff;border-radius:12px;padding:10px 14px;font-size:14px;margin-bottom:12px}
 .day{font-size:13px;color:var(--mute);margin:16px 0 4px}
+.note1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 8px}.thumbs button{width:76px;height:76px;padding:0;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--bg)}.thumbs img{width:100%;height:100%;object-fit:cover;display:block}
+.viewer{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:20;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}.viewer[hidden]{display:none}.viewer img{flex:1;min-height:0;width:100%;object-fit:contain}.viewer .acts{padding:12px 16px calc(12px + env(safe-area-inset-bottom));margin:0}.viewer .ghost{background:#1e1f22;color:#eceef0;border-color:#444}
 </style></head><body>
 <main id="app"><p class="note">Loading your money…</p></main>
 <button class="fab" id="fab" aria-label="Add a transaction">+</button>
 <nav aria-label="Sections"><div id="tabs"></div></nav>
+<div class="viewer" id="viewer" hidden role="dialog" aria-label="Bill photo"><img id="vimg" alt="Bill photo"><div class="acts"><button type="button" class="ghost danger" id="vdel">Remove photo</button><button type="button" class="ghost" id="vclose" style="flex:1">Close</button></div></div>
 <div id="wrap"><div class="scrim" id="scrim"></div><div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Entry form"></div></div>
 <script>
 {
@@ -80,6 +84,7 @@ const TYPES=["Expense","Income","Lent","Repayment Received","Interest Received",
 const EXP=["Food & Dining","Groceries","Rent / Home","Bills & Utilities","Mobile & Internet","Subscriptions (OTT / Apps / AI)","Fuel","Transport / Cab","Shopping","Health & Medical","Insurance","Courses & Learning","Gadgets & Work Tools","Travel / Trips","Family & Gifts","Entertainment","Personal Care","Tax","Other"];
 const CATS={"Income":["Salary","Bonus / Extra Income","Freelance / Side Income","Rent Received","Gift Received","Other"],"Investment":["Mutual Fund","RD","Chit Fund","Gold / SGB","Stocks","PPF / NPS","FD","Other"],"EMI / Loan Payment":["Home Loan","Gold Loan","Personal Loan","Car / Bike Loan","Other"],"Lent":["Loan Given"],"Repayment Received":["Loan Given"],"Interest Received":["Interest Income"],"Borrowed":["Loan Taken"],"Repayment Paid":["Loan Taken"],"Credit Card Bill":["Credit Card Bill"],"Transfer":["Own accounts"]};
 const catsFor=t=>CATS[t]||EXP;
+const ACCOUNTS=["ICICI Bank","SBI","KVB","Indian Overseas Bank","Paytm","Amazon Pay Wallet","Amazon Pay ICICI Credit Card","IndusInd Bank Credit Card","SBI Credit Card"];
 const MODES=["PhonePe UPI","Other UPI (GPay / Paytm)","UPI on Credit Card","Credit Card - Tap & Pay","Credit Card - PIN (Swipe)","Credit Card - Online","Debit Card","Net Banking / IMPS / NEFT","Auto-debit (NACH / e-Mandate)","Cash","Wallet / Gift Card"];
 const KMAP={"SIP / Investment":["Investment","Mutual Fund"],"Home Loan EMI":["EMI / Loan Payment","Home Loan"],"Gold Loan":["EMI / Loan Payment","Gold Loan"],"Other EMI":["EMI / Loan Payment","Other"],"Chit Fund":["Investment","Chit Fund"],"RD":["Investment","RD"],"Insurance":["Expense","Insurance"],"Subscription":["Expense","Subscriptions (OTT / Apps / AI)"],"Credit Card Bill":["Credit Card Bill","Credit Card Bill"],"Other":["Expense","Other"]};
 const IN=new Set(["Income","Repayment Received","Interest Received","Borrowed","Refund / Cashback"]);
@@ -97,11 +102,11 @@ const S={txns:{},loans:{},commits:{},trips:{}};
 let db=null,view="home",err="",ready=false,lendDir="Given",month=today().slice(0,7),q="",qt="",openLoanId="",openTripId="";
 const VIEWS=["home","history","lending","bills","trips"];
 if(VIEWS.includes(location.hash.slice(1)))view=location.hash.slice(1);
-const txAll=()=>Object.values(S.txns).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.created||0)-(a.created||0));
+const txAll=()=>Object.values(S.txns).sort((a,b)=>(b.date||"").localeCompare(a.date||"")||(b.time||"").localeCompare(a.time||"")||(b.created||0)-(a.created||0));
 const sumBy=(arr,f)=>arr.reduce((s,t)=>s+(f(t)?num(t.amount):0),0);
 const uniq=a=>[...new Set(a.filter(Boolean))].sort();
 const people=()=>uniq([...Object.values(S.txns).map(t=>t.person),...Object.values(S.loans).map(l=>l.person)]);
-const accounts=()=>uniq(Object.values(S.txns).map(t=>t.account));
+const accounts=()=>[...ACCOUNTS,...uniq(Object.values(S.txns).map(t=>t.account)).filter(a=>!ACCOUNTS.includes(a))];
 
 function loanStats(l){const tx=txAll().filter(t=>t.link===l.id);
   const principal=num(l.opening)+sumBy(tx,t=>t.type==="Lent"||t.type==="Borrowed");
@@ -122,7 +127,7 @@ const TABS=[["home","Home"],["history","History"],["lending","Lending"],["bills"
 function renderTabs(){$("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" ${view===k?'aria-current="page"':""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${ICON[k]}</svg>${l}</button>`).join("")}
 const monthBar=t=>`<div class="bar"><h1>${t}</h1><div class="month"><button data-m="-1" aria-label="Previous month">‹</button><span>${mLabel(month)}</span><button data-m="1" aria-label="Next month">›</button></div></div>`;
 const tile=(l,v,go,sub="")=>`<${go?`button data-tab="${go}"`:"div"} class="tile"><div class="lbl">${l}</div><div class="v">${v===null?esc(sub):money(v)}</div>${v!==null&&sub?`<div class="sub">${esc(sub)}</div>`:""}</${go?"button":"div"}>`;
-const txRows=l=>l.map(t=>`<div class="row" data-tx="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><div>${esc(t.person||t.category||t.type)}</div><div class="sub">${esc(t.type)}${t.person&&t.category?" · "+esc(t.category):""}${t.mode?" · "+esc(t.mode):""}${linkName(t.link)?" · "+esc(linkName(t.link)):""}</div></div><div class="amt ${IN.has(t.type)?"pos":""}">${IN.has(t.type)?"+":"−"}${money(t.amount)}</div></div>`).join("");
+const txRows=l=>l.map(t=>`<div class="row" data-tx="${esc(t.id)}" role="button" tabindex="0"><div class="grow"><div>${esc(t.person||t.category||t.type)}</div><div class="sub">${t.time?esc(t.time)+" · ":""}${esc(t.type)}${t.person&&t.category?" · "+esc(t.category):""}${t.mode?" · "+esc(t.mode):""}${t.account?" · "+esc(t.account):""}${linkName(t.link)?" · "+esc(linkName(t.link)):""}${(t.photos||[]).length?" · "+t.photos.length+" photo"+(t.photos.length>1?"s":""):""}</div>${t.notes?`<div class="sub note1">${esc(t.notes)}</div>`:""}</div><div class="amt ${IN.has(t.type)?"pos":""}">${IN.has(t.type)?"+":"−"}${money(t.amount)}</div></div>`).join("");
 
 function vHome(){const tx=txAll().filter(t=>(t.date||"").startsWith(month));const s=k=>sumBy(tx,t=>t.type===k);
   const inc=s("Income")+s("Interest Received"),spend=s("Expense")-s("Refund / Cashback"),emi=s("EMI / Loan Payment"),inv=s("Investment"),lent=s("Lent"),back=s("Repayment Received"),bill=s("Credit Card Bill");
@@ -183,7 +188,8 @@ function render(){renderTabs();const banner=err?`<div class="banner">${esc(err)}
 function openSheet(html,onSave){const sh=$("#sheet");sh.innerHTML=`<form id="f" novalidate>${html}</form>`;$("#wrap").classList.add("open");sh.scrollTop=0;
   const f=$("#f");f.onsubmit=async e=>{e.preventDefault();if(!db)return ferr("Saving isn't available in this view.");const b=f.querySelector(".btn");if(!b)return;b.disabled=true;try{await onSave()}catch(x){ferr("Couldn't save: "+(x&&x.message||x))}b.disabled=false};
   f.querySelectorAll("[data-close]").forEach(b=>b.onclick=close)}
-function close(){$("#wrap").classList.remove("open");$("#sheet").onclick=null}
+let onCloseHook=null;
+function close(){$("#wrap").classList.remove("open");$("#sheet").onclick=null;const h=onCloseHook;onCloseHook=null;if(h)h()}
 const ferr=m=>{const e=$("#f-err");if(e)e.textContent=m};
 const head=t=>`<div class="bar"><h1>${t}</h1><button type="button" class="ghost small" data-close>Close</button></div>`;
 const foot=del=>`<p class="sub" id="f-err" style="color:var(--neg)" role="alert"></p><div class="acts">${del?`<button type="button" class="ghost danger" id="del">Delete</button>`:""}<button class="btn">Save</button></div>`;
@@ -203,13 +209,16 @@ function openTxn(t={}){const cur={type:"Expense",date:today(),mode:"PhonePe UPI"
   openSheet(head(t.id?"Edit entry":"New entry")+`
   <div class="chips" id="tchips" role="group" aria-label="Type">${TYPES.map(x=>`<button type="button" data-type="${esc(x)}" aria-pressed="${x===cur.type}">${esc(x)}</button>`).join("")}</div>
   <label for="f-amt">Amount (₹)</label><input id="f-amt" class="big" inputmode="decimal" autocomplete="off" value="${esc(cur.amount??"")}" placeholder="0">
-  <div class="two"><div><label for="f-date">Date</label><input id="f-date" type="date" value="${esc(cur.date||"")}"></div><div><label for="f-cat">Category</label><select id="f-cat"></select></div></div>
+  <div class="two"><div><label for="f-date">Date</label><input id="f-date" type="date" value="${esc(cur.date||"")}"></div><div><label for="f-time">Time (optional)</label><input id="f-time" type="time" value="${esc(cur.time||"")}"></div></div>
+  <label for="f-cat">Category</label><select id="f-cat"></select>
   <label for="f-mode">Paid / received via</label><select id="f-mode">${MODES.map(m=>`<option ${m===cur.mode?"selected":""}>${esc(m)}</option>`).join("")}${MODES.includes(cur.mode)?"":`<option selected>${esc(cur.mode)}</option>`}</select>
+  <label for="f-acc">Bank / card / wallet</label><select id="f-acc"><option value="">Not set</option>${accounts().map(a=>`<option ${a===cur.account?"selected":""}>${esc(a)}</option>`).join("")}<option value="__new">+ Add another…</option></select>
+  <input id="f-accnew" autocomplete="off" placeholder="Name of the bank, card or wallet" hidden style="margin-top:8px">
   <label for="f-person">Person / shop</label><input id="f-person" list="people" autocomplete="off" value="${esc(cur.person||"")}" placeholder="e.g. a friend, Swiggy"><datalist id="people">${people().map(p=>`<option value="${esc(p)}">`).join("")}</datalist>
   <div id="linkbox"><label for="f-link" id="f-linkl">Link to</label><select id="f-link"></select></div>
-  <label for="f-notes">Notes</label><textarea id="f-notes" placeholder="What was it for?">${esc(cur.notes||"")}</textarea>
-  <details ${cur.ref||cur.place||cur.account?"open":""}><summary>More details: card, ref no., place</summary>
-  <label for="f-acc">Card / account</label><input id="f-acc" list="accs" autocomplete="off" value="${esc(cur.account||"")}" placeholder="e.g. ICICI Credit Card"><datalist id="accs">${accounts().map(a=>`<option value="${esc(a)}">`).join("")}</datalist>
+  <label for="f-notes">Notes / comments</label><textarea id="f-notes" rows="3" placeholder="Anything to remember: why, where, who was with you, what day it was…">${esc(cur.notes||"")}</textarea>
+  <label>Bill photos</label><div class="thumbs" id="f-ph"></div><button type="button" class="ghost small" id="f-addph">+ Add bill photo</button><input type="file" id="f-file" accept="image/*" multiple hidden><p class="sub" id="f-phmsg"></p>
+  <details ${cur.ref||cur.place?"open":""}><summary>More details: ref no., place</summary>
   <div class="two"><div><label for="f-ref">UPI / ref no.</label><input id="f-ref" value="${esc(cur.ref||"")}"></div><div><label for="f-place">Place</label><input id="f-place" value="${esc(cur.place||"")}"></div></div></details>`+foot(t.id),save);
   function fill(){const cs=catsFor(cur.type);$("#f-cat").innerHTML=cs.map(c=>`<option ${c===cur.category?"selected":""}>${esc(c)}</option>`).join("")+(cur.category&&!cs.includes(cur.category)?`<option selected>${esc(cur.category)}</option>`:"");
     const opts=linkOpts(cur.type,$("#f-person").value);$("#linkbox").style.display=opts.length?"":"none";
@@ -219,14 +228,30 @@ function openTxn(t={}){const cur={type:"Expense",date:today(),mode:"PhonePe UPI"
   $("#tchips").onclick=e=>{const b=e.target.closest("[data-type]");if(!b)return;cur.type=b.dataset.type;cur.category=undefined;cur.link=undefined;$("#tchips").querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",x===b));fill()};
   $("#f-person").onchange=()=>{cur.category=$("#f-cat").value;cur.link=$("#f-link").value;fill()};
   $("#f-link").onchange=()=>{cur.link=$("#f-link").value;const l=S.loans[cur.link];if(l&&!$("#f-person").value.trim())$("#f-person").value=l.person};
+  const accByMode=()=>{try{return JSON.parse(LS.get("mt.accByMode")||"{}")||{}}catch(x){return {}}};
+  const setAcc=a=>{const sel=$("#f-acc");if(a&&![...sel.options].some(o=>o.value===a)){const o=document.createElement("option");o.textContent=a;sel.insertBefore(o,sel.lastElementChild)}sel.value=a||""};
+  let accAuto=!t.id&&!cur.account;if(accAuto)setAcc(accByMode()[cur.mode]||"");
+  $("#f-mode").onchange=()=>{if(accAuto)setAcc(accByMode()[$("#f-mode").value]||"")};
+  $("#f-acc").onchange=()=>{accAuto=false;const n=$("#f-acc").value==="__new";$("#f-accnew").hidden=!n;if(n)$("#f-accnew").focus()};
+  const photos=[...(t.photos||[])],added=[],removed=[];let saved=false;
+  async function drawPh(){const box=$("#f-ph");if(!box)return;box.innerHTML="";for(const id of photos){const b=document.createElement("button");b.type="button";b.dataset.ph=id;b.setAttribute("aria-label","Open bill photo");let blob=null;try{blob=await idb.get(id)}catch(x){}
+      if(blob){const im=document.createElement("img");im.alt="";im.src=URL.createObjectURL(blob);b.appendChild(im)}else{b.textContent="Not on this phone";b.style.fontSize="11px"}box.appendChild(b)}}
+  drawPh();
+  $("#f-addph").onclick=()=>$("#f-file").click();
+  $("#f-file").onchange=async e=>{const fs=[...e.target.files];e.target.value="";$("#f-phmsg").textContent=fs.length?"Adding photo…":"";
+    for(const f of fs){try{const id="p"+rid();await idb.put(id,await shrink(f));photos.push(id);added.push(id)}catch(x){$("#f-phmsg").textContent=x.message||"Couldn't add that photo";return}}$("#f-phmsg").textContent="";drawPh()};
+  $("#f-ph").onclick=e=>{const b=e.target.closest("[data-ph]");if(b)openViewer(b.dataset.ph,id=>{const i=photos.indexOf(id);if(i>=0)photos.splice(i,1);removed.push(id);drawPh()})};
+  onCloseHook=()=>{if(!saved)added.forEach(id=>idb.del(id).catch(()=>{}))};
   if(!t.id)setTimeout(()=>$("#f-amt").focus(),250);
   delBtn("txns",t.id);
   async function save(){const amt=num($("#f-amt").value);if(!(amt>0))return ferr("Enter an amount");
     const person=$("#f-person").value.trim();let link=$("#linkbox").style.display==="none"?"":$("#f-link").value;
-    const rec={date:$("#f-date").value,type:cur.type,amount:amt,category:$("#f-cat").value,mode:$("#f-mode").value,person,link,notes:$("#f-notes").value.trim(),account:$("#f-acc").value.trim(),ref:$("#f-ref").value.trim(),place:$("#f-place").value.trim(),created:t.created||Date.now()};
+    const accSel=$("#f-acc").value,account=accSel==="__new"?$("#f-accnew").value.trim():accSel;
+    const rec={date:$("#f-date").value,time:$("#f-time").value,type:cur.type,amount:amt,category:$("#f-cat").value,mode:$("#f-mode").value,account,person,link,notes:$("#f-notes").value.trim(),photos:[...photos],ref:$("#f-ref").value.trim(),place:$("#f-place").value.trim(),created:t.created||Date.now()};
     if(link==="new"){if(!person)return ferr("Add the person's name for the new loan");const lr=db.collection("loans").doc();await lr.set({person,dir:cur.type==="Lent"?"Given":"Taken",date:rec.date,opening:0,interest:0,due:"",phone:"",notes:rec.notes});rec.link=lr.id}
     if(!rec.person&&S.loans[rec.link])rec.person=S.loans[rec.link].person;
-    await (t.id?db.collection("txns").doc(t.id):db.collection("txns").doc()).set(rec);close()}}
+    await (t.id?db.collection("txns").doc(t.id):db.collection("txns").doc()).set(rec);
+    saved=true;removed.forEach(id=>idb.del(id).catch(()=>{}));if(account&&rec.mode){const m=accByMode();m[rec.mode]=account;LS.set("mt.accByMode",JSON.stringify(m))}close()}}
 
 function openLoan(l={}){const isNew=!l.id,dir=l.dir||lendDir;
   openSheet(head(isNew?"New loan":"Edit loan")+`
@@ -264,9 +289,9 @@ function openTrip(t={}){const isNew=!t.id;
     await (isNew?db.collection("trips").doc():db.collection("trips").doc(t.id)).set({name:n,start:$("#t-s").value,end:$("#t-e").value,budget:num($("#t-b").value),notes:$("#t-no").value.trim()});close()});
   if(!isNew)delBtn("trips",t.id)}
 
-function csvText(){const cols=["date","type","amount","category","mode","person","link","notes","account","ref","place"];
+function csvText(){const cols=["date","time","type","amount","category","mode","account","person","link","notes","ref","place","photos"];
   const cell=v=>{v=String(v??"");if(/^[=+\-@]/.test(v))v="'"+v;return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  return [cols.join(",")].concat(txAll().map(t=>cols.map(c=>cell(c==="link"?linkName(t.link):t[c])).join(","))).join("\n")}
+  return [cols.join(",")].concat(txAll().map(t=>cols.map(c=>cell(c==="link"?linkName(t.link):c==="photos"?(t.photos||[]).length||"":t[c])).join(","))).join("\n")}
 async function copyCSV(btn){const out=csvText();
   try{await navigator.clipboard.writeText(out);btn.textContent="Copied"}catch(x){btn.textContent="Copy failed"}}
 
@@ -292,7 +317,7 @@ document.addEventListener("click",e=>{const g=e.target.closest("[data-tab],[data
   else if(g.id==="newloan")openLoan({});else if(g.id==="newcom")openCom({});else if(g.id==="newtrip")openTrip({});else if(g.id==="csv")copyCSV(g)});
 document.addEventListener("click",e=>{const t=e.target.closest("#bk,#csvf,#rs,#openbk,#bknow");if(!t)return;if(t.id==="openbk")openBackup();else if(t.id==="bknow")withTok(driveBackup);else if(t.id==="bk")backup();else if(t.id==="rs")$("#rsf").click();else saveFile("money-"+today()+".csv",csvText(),"text/csv")});
 document.addEventListener("change",e=>{if(e.target.id==="rsf"&&e.target.files[0])restore(e.target.files[0],$("#rsm"))});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")close();if(e.key==="Enter"&&e.target.matches&&e.target.matches("[role=button]"))e.target.click()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(!$("#viewer").hidden){$("#viewer").hidden=true;return}close()}if(e.key==="Enter"&&e.target.matches&&e.target.matches("[role=button]"))e.target.click()});
 document.addEventListener("input",e=>{if(e.target.id==="q"){q=e.target.value;$("#hl").innerHTML=histList()}});
 document.addEventListener("change",e=>{if(e.target.id==="qt"){qt=e.target.value;$("#hl").innerHTML=histList()}});
 window.addEventListener("hashchange",()=>{const h=location.hash.slice(1);if(VIEWS.includes(h)&&h!==view){view=h;render()}});
@@ -311,9 +336,24 @@ const localDB={collection(c){return{doc(id){id=id||rid();return{id,async set(d){
 window.addEventListener("storage",e=>{if(e.key===KEY){store=loadStore();COLS.forEach(emit)}});
 function saveFile(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const backupText=()=>JSON.stringify({app:"money-tracker",v:1,saved:new Date().toISOString(),...store});
-function backup(){saveFile("money-backup-"+today()+".json",backupText(),"application/json")}
+/* ---- bill photos: IndexedDB on the phone, copied to Drive as receipt-<id>.jpg ---- */
+const idb=(()=>{let p=null;const open=()=>p||(p=new Promise((ok,no)=>{const r=indexedDB.open("mt-img",1);r.onupgradeneeded=()=>r.result.createObjectStore("imgs");r.onsuccess=()=>ok(r.result);r.onerror=()=>{p=null;no(r.error)}}));
+  const run=(mode,f)=>open().then(d=>new Promise((ok,no)=>{const t=d.transaction("imgs",mode),q=f(t.objectStore("imgs"));t.oncomplete=()=>ok(q&&q.result);t.onerror=()=>no(t.error)}));
+  return{get:k=>run("readonly",s=>s.get(k)),put:(k,v)=>run("readwrite",s=>s.put(v,k)),del:k=>run("readwrite",s=>s.delete(k)),keys:()=>run("readonly",s=>s.getAllKeys())}})();
+async function shrink(file){const url=URL.createObjectURL(file);try{const img=await new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>no(new Error("Couldn't read that image. Try a JPG or PNG photo."));i.src=url});
+  const k=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement("canvas");c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  const b=await new Promise(ok=>c.toBlob(ok,"image/jpeg",.8));if(!b)throw new Error("Couldn't save that photo.");return b}finally{URL.revokeObjectURL(url)}}
+const photoIds=()=>[...new Set(Object.values(store.txns||{}).flatMap(t=>Array.isArray(t.photos)?t.photos:[]))];
+const toDataURL=b=>new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(b)});
+let vUrl=null;
+async function openViewer(id,onRemove){const v=$("#viewer");let b=null;try{b=await idb.get(id)}catch(x){}if(vUrl)URL.revokeObjectURL(vUrl);vUrl=b?URL.createObjectURL(b):"";$("#vimg").src=vUrl;$("#vimg").alt=b?"Bill photo":"This photo isn't on this phone. Restore from Drive to get it.";
+  const d=$("#vdel");d.hidden=!onRemove;delete d.dataset.sure;d.textContent="Remove photo";d.onclick=()=>{if(!d.dataset.sure){d.dataset.sure=1;d.textContent="Tap again to remove";return}v.hidden=true;onRemove(id)};
+  $("#vclose").onclick=()=>{v.hidden=true};v.hidden=false}
+async function backup(){const images={};for(const id of photoIds()){try{const b=await idb.get(id);if(b)images[id]=await toDataURL(b)}catch(x){}}
+  saveFile("money-backup-"+today()+".json",JSON.stringify({app:"money-tracker",v:1,saved:new Date().toISOString(),...store,images}),"application/json")}
+async function importImages(images){for(const [id,u] of Object.entries(images||{})){try{if(typeof u==="string"&&u.startsWith("data:image/"))await idb.put(id,await (await fetch(u)).blob())}catch(x){}}}
 function applyBackup(text){const v=JSON.parse(text);if(!v||typeof v!=="object"||!COLS.every(c=>!v[c]||typeof v[c]==="object"))throw new Error("That isn't a Money Tracker backup.");
-  snapshot(true);store={};COLS.forEach(c=>store[c]=v[c]||{});persist();COLS.forEach(emit);return Object.keys(store.txns).length}
+  snapshot(true);store={};COLS.forEach(c=>store[c]=v[c]||{});persist();COLS.forEach(emit);if(v.images)importImages(v.images);return Object.keys(store.txns).length}
 function restore(file,msg){const r=new FileReader();r.onload=()=>{try{msg.textContent="Restored "+applyBackup(r.result)+" entries."}catch(x){msg.textContent="That file isn't a Money Tracker backup."}};r.readAsText(file)}
 
 /* ---- on-phone daily copies (last 7 days) ---- */
@@ -344,10 +384,14 @@ function withTok(fn,consent){if(tok())return fn();if(!cid())return openBackup();
 async function gfetch(url,opt={}){const r=await fetch(url,{...opt,headers:{Authorization:"Bearer "+tok(),...(opt.headers||{})}});
   if(r.status===401){LS.set("mt.tok",null);throw new Error("Google sign-in expired. Tap Back up now.")}
   if(!r.ok)throw new Error("Google Drive error "+r.status+". "+(await r.text()).slice(0,120));return r}
-async function driveList(){const r=await gfetch(DAPI+"?spaces=appDataFolder&pageSize=200&orderBy=name%20desc&fields=files(id,name,modifiedTime)");
-  return ((await r.json()).files||[]).filter(f=>/^money-backup-\d{4}-\d{2}-\d{2}\.json$/.test(f.name))}
+async function driveAll(){let out=[],pt="";do{const r=await gfetch(DAPI+"?spaces=appDataFolder&pageSize=1000&orderBy=name%20desc&fields=nextPageToken,files(id,name,modifiedTime)"+(pt?"&pageToken="+encodeURIComponent(pt):""));const j=await r.json();out=out.concat(j.files||[]);pt=j.nextPageToken||""}while(pt);return out}
+async function driveList(all){return (all||await driveAll()).filter(f=>/^money-backup-\d{4}-\d{2}-\d{2}\.json$/.test(f.name))}
+async function pushImages(all){const have=new Set(all.map(f=>f.name));for(const id of photoIds()){const n="receipt-"+id+".jpg";if(have.has(n))continue;let blob=null;try{blob=await idb.get(id)}catch(x){}if(!blob)continue;
+  const b="mti"+Date.now();await gfetch(UAPI+"?uploadType=multipart",{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+b},body:new Blob(["--"+b+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify({name:n,parents:["appDataFolder"]})+"\r\n--"+b+"\r\nContent-Type: image/jpeg\r\n\r\n",blob,"\r\n--"+b+"--"])})}}
+async function pullImages(){const need=photoIds();if(!need.length)return 0;let local=new Set();try{local=new Set(await idb.keys())}catch(x){}const miss=need.filter(i=>!local.has(i));if(!miss.length)return 0;
+  const map=new Map((await driveAll()).map(f=>[f.name,f.id]));let n=0;for(const id of miss){const fid=map.get("receipt-"+id+".jpg");if(!fid)continue;const r=await gfetch(DAPI+"/"+encodeURIComponent(fid)+"?alt=media");await idb.put(id,await r.blob());n++}return n}
 async function driveBackup(){if(driveBusy)return;driveBusy=true;setDriveMsg("Backing up to Google Drive…");
-  try{const name="money-backup-"+today()+".json",data=backupText(),files=await driveList(),same=files.find(f=>f.name===name);
+  try{const name="money-backup-"+today()+".json",data=backupText(),all=await driveAll(),files=await driveList(all),same=files.find(f=>f.name===name);await pushImages(all);
     if(same)await gfetch(UAPI+"/"+encodeURIComponent(same.id)+"?uploadType=media",{method:"PATCH",headers:{"Content-Type":"application/json"},body:data});
     else{const b="mtb"+Date.now();await gfetch(UAPI+"?uploadType=multipart",{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+b},
       body:"--"+b+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify({name,parents:["appDataFolder"]})+"\r\n--"+b+"\r\nContent-Type: application/json\r\n\r\n"+data+"\r\n--"+b+"--"})}
@@ -380,7 +424,7 @@ function openBackup(){const on=driveOn(),ss=snaps();
     else if(b.id==="b-conn")withTok(driveBackup,!driveOn());
     else if(b.id==="b-list")withTok(()=>driveFiles($("#b-files")));
     else if(b.id==="b-off"){const t=tok();try{if(t&&window.google)google.accounts.oauth2.revoke(t,()=>{})}catch(x){}LS.set("mt.tok",null);LS.set("mt.driveOn",null);setDriveMsg("Drive backup turned off. Your old Drive backups are kept.");openBackup();render()}
-    else if(b.dataset.drest){if(!sure(b))return;const id=b.dataset.drest;withTok(async()=>{try{const r=await gfetch(DAPI+"/"+encodeURIComponent(id)+"?alt=media");setDriveMsg("Restored "+applyBackup(await r.text())+" entries from Drive.")}catch(x){setDriveMsg(x.message)}})}
+    else if(b.dataset.drest){if(!sure(b))return;const id=b.dataset.drest;withTok(async()=>{try{const r=await gfetch(DAPI+"/"+encodeURIComponent(id)+"?alt=media");const n=applyBackup(await r.text());setDriveMsg("Restored "+n+" entries. Getting bill photos…");const p=await pullImages();setDriveMsg("Restored "+n+" entries"+(p?" and "+p+" bill photos":"")+" from Drive.")}catch(x){setDriveMsg(x.message)}})}
     else if(b.dataset.snap){if(!sure(b))return;const c=snaps()[b.dataset.snap];if(c){applyBackup(JSON.stringify(c.data));b.textContent="Restored"}}}}
 
 async function init(){db=localDB;persist();try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(x){}
