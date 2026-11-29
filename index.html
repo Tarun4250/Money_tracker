@@ -137,7 +137,7 @@ function vHome(){const tx=txAll().filter(t=>(t.date||"").startsWith(month));cons
   const dueAmt=due.reduce((a,[c,x])=>a+Math.max(num(c.amount)-x.paid,0),0);
   const cats={};tx.filter(t=>t.type==="Expense").forEach(t=>{const k=t.category||"Other";cats[k]=(cats[k]||0)+num(t.amount)});
   const cl=Object.entries(cats).sort((a,b)=>b[1]-a[1]);const cmax=cl[0]?cl[0][1]:1;
-  return `${monthBar("Money")}
+  return `${monthBar("Money")}${homeBanner()}
   <div class="card"><div class="lbl">Left after spending &amp; EMIs</div><div class="read ${left<0?"neg":""}">${money(left)}</div>
   <div class="sub">Income ${money(inc)}${inc?"":" · log your salary as Income"}</div>
   <div class="scale" role="img" aria-label="Where this month's money went">${parts.map(p=>p[1]>0?`<i style="width:${(p[1]/base*100).toFixed(2)}%;background:${p[2]}"></i>`:"").join("")}</div>
@@ -154,8 +154,7 @@ function vHistory(){return `<div class="bar"><h1>History</h1><button class="ghos
   <input id="q" type="search" placeholder="Search person, note, amount…" value="${esc(q)}" aria-label="Search">
   <div style="height:8px"></div><select id="qt" aria-label="Filter by type"><option value="">All types</option>${TYPES.map(t=>`<option ${t===qt?"selected":""}>${esc(t)}</option>`).join("")}</select>
   <div id="hl">${histList()}</div>
-  <h2>Backup &amp; restore</h2><div class="card"><p class="sub" style="margin:0 0 10px">Your data is saved only in this browser on this device. Download a backup now and then, and keep it somewhere safe (Drive, email). Restore replaces what is here with the backup.</p>
-  <div class="chips" style="flex-wrap:wrap"><button id="bk">Download backup</button><button id="csvf">Download CSV</button><button id="rs">Restore from backup</button></div><input type="file" id="rsf" accept=".json,application/json" hidden><p class="sub" id="rsm" role="status"></p></div>`}
+  <h2>Backup</h2><div class="card"><p class="sub" style="margin:0 0 10px">${esc(backupLine())}</p><button class="ghost" style="width:100%" id="openbk">Backup &amp; restore</button></div>`}
 
 function vLending(){const ls=Object.values(S.loans).filter(l=>(l.dir||"Given")===lendDir).map(l=>[l,loanStats(l)]).sort((a,b)=>(a[1].st==="Settled")-(b[1].st==="Settled")||b[1].bal-a[1].bal);
   const tot=ls.reduce((a,[,x])=>a+Math.max(x.bal,0),0);const G=lendDir==="Given";
@@ -182,9 +181,9 @@ function render(){renderTabs();const banner=err?`<div class="banner">${esc(err)}
   $("#app").innerHTML=!ready&&!err?`<p class="note">Loading your money…</p>`:banner+({home:vHome,history:vHistory,lending:vLending,bills:vBills,trips:vTrips}[view])()}
 
 function openSheet(html,onSave){const sh=$("#sheet");sh.innerHTML=`<form id="f" novalidate>${html}</form>`;$("#wrap").classList.add("open");sh.scrollTop=0;
-  const f=$("#f");f.onsubmit=async e=>{e.preventDefault();if(!db)return ferr("Saving isn't available in this view.");const b=f.querySelector(".btn");b.disabled=true;try{await onSave()}catch(x){ferr("Couldn't save: "+(x&&x.message||x))}b.disabled=false};
+  const f=$("#f");f.onsubmit=async e=>{e.preventDefault();if(!db)return ferr("Saving isn't available in this view.");const b=f.querySelector(".btn");if(!b)return;b.disabled=true;try{await onSave()}catch(x){ferr("Couldn't save: "+(x&&x.message||x))}b.disabled=false};
   f.querySelectorAll("[data-close]").forEach(b=>b.onclick=close)}
-function close(){$("#wrap").classList.remove("open")}
+function close(){$("#wrap").classList.remove("open");$("#sheet").onclick=null}
 const ferr=m=>{const e=$("#f-err");if(e)e.textContent=m};
 const head=t=>`<div class="bar"><h1>${t}</h1><button type="button" class="ghost small" data-close>Close</button></div>`;
 const foot=del=>`<p class="sub" id="f-err" style="color:var(--neg)" role="alert"></p><div class="acts">${del?`<button type="button" class="ghost danger" id="del">Delete</button>`:""}<button class="btn">Save</button></div>`;
@@ -291,7 +290,7 @@ document.addEventListener("click",e=>{const g=e.target.closest("[data-tab],[data
   else if(d.triplist){openTripId=openTripId===d.triplist?"":d.triplist;render()}
   else if(d.trip){if(S.trips[d.trip])openTrip(S.trips[d.trip])}
   else if(g.id==="newloan")openLoan({});else if(g.id==="newcom")openCom({});else if(g.id==="newtrip")openTrip({});else if(g.id==="csv")copyCSV(g)});
-document.addEventListener("click",e=>{const t=e.target.closest("#bk,#csvf,#rs");if(!t)return;if(t.id==="bk")backup();else if(t.id==="rs")$("#rsf").click();else saveFile("money-"+today()+".csv",csvText(),"text/csv")});
+document.addEventListener("click",e=>{const t=e.target.closest("#bk,#csvf,#rs,#openbk,#bknow");if(!t)return;if(t.id==="openbk")openBackup();else if(t.id==="bknow")withTok(driveBackup);else if(t.id==="bk")backup();else if(t.id==="rs")$("#rsf").click();else saveFile("money-"+today()+".csv",csvText(),"text/csv")});
 document.addEventListener("change",e=>{if(e.target.id==="rsf"&&e.target.files[0])restore(e.target.files[0],$("#rsm"))});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")close();if(e.key==="Enter"&&e.target.matches&&e.target.matches("[role=button]"))e.target.click()});
 document.addEventListener("input",e=>{if(e.target.id==="q"){q=e.target.value;$("#hl").innerHTML=histList()}});
@@ -308,13 +307,85 @@ function persist(){try{localStorage.setItem(KEY,JSON.stringify(store))}catch(x){
 const snap=c=>({docs:Object.entries(store[c]||{}).map(([id,d])=>({id,data:()=>d})),metadata:{fromCache:false}});
 const emit=c=>(subs[c]||[]).forEach(f=>f(snap(c)));
 const rid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-const localDB={collection(c){return{doc(id){id=id||rid();return{id,async set(d){store[c]=store[c]||{};store[c][id]=JSON.parse(JSON.stringify(d));persist();emit(c)},async delete(){if(store[c])delete store[c][id];persist();emit(c)}}},onSnapshot(f){(subs[c]=subs[c]||[]).push(f);f(snap(c));return()=>{}}}}};
+const localDB={collection(c){return{doc(id){id=id||rid();return{id,async set(d){store[c]=store[c]||{};store[c][id]=JSON.parse(JSON.stringify(d));persist();emit(c);scheduleDrive()},async delete(){if(store[c])delete store[c][id];persist();emit(c);scheduleDrive()}}},onSnapshot(f){(subs[c]=subs[c]||[]).push(f);f(snap(c));return()=>{}}}}};
 window.addEventListener("storage",e=>{if(e.key===KEY){store=loadStore();COLS.forEach(emit)}});
 function saveFile(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
-function backup(){saveFile("money-backup-"+today()+".json",JSON.stringify({app:"money-tracker",v:1,saved:new Date().toISOString(),...store},null,1),"application/json")}
-function restore(file,msg){const r=new FileReader();r.onload=()=>{try{const v=JSON.parse(r.result);if(!v||!COLS.every(c=>!v[c]||typeof v[c]==="object"))throw 0;store={};COLS.forEach(c=>store[c]=v[c]||{});persist();COLS.forEach(emit);msg.textContent="Restored "+Object.keys(store.txns).length+" entries."}catch(x){msg.textContent="That file isn't a Money Tracker backup."}};r.readAsText(file)}
+const backupText=()=>JSON.stringify({app:"money-tracker",v:1,saved:new Date().toISOString(),...store});
+function backup(){saveFile("money-backup-"+today()+".json",backupText(),"application/json")}
+function applyBackup(text){const v=JSON.parse(text);if(!v||typeof v!=="object"||!COLS.every(c=>!v[c]||typeof v[c]==="object"))throw new Error("That isn't a Money Tracker backup.");
+  snapshot(true);store={};COLS.forEach(c=>store[c]=v[c]||{});persist();COLS.forEach(emit);return Object.keys(store.txns).length}
+function restore(file,msg){const r=new FileReader();r.onload=()=>{try{msg.textContent="Restored "+applyBackup(r.result)+" entries."}catch(x){msg.textContent="That file isn't a Money Tracker backup."}};r.readAsText(file)}
+
+/* ---- on-phone daily copies (last 7 days) ---- */
+const LS={get(k){try{return localStorage.getItem(k)}catch(x){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(x){}}};
+const snaps=()=>{try{return JSON.parse(LS.get("mt.snaps")||"{}")||{}}catch(x){return {}}};
+function snapshot(force){const s=snaps(),k=today();if(!force&&s[k])return;s[k]={at:new Date().toISOString(),data:store};Object.keys(s).sort().reverse().slice(7).forEach(x=>delete s[x]);LS.set("mt.snaps",JSON.stringify(s))}
+
+/* ---- Google Drive automatic backup (hidden app folder, last 30 days kept) ---- */
+const SCOPE="https://www.googleapis.com/auth/drive.appdata",KEEP=30,DAPI="https://www.googleapis.com/drive/v3/files",UAPI="https://www.googleapis.com/upload/drive/v3/files";
+let gsi=null,tokenClient=null,pending=null,needTap=false,driveMsg="",driveBusy=false,bt=null;
+const cid=()=>LS.get("mt.clientId")||"";
+const driveOn=()=>LS.get("mt.driveOn")==="1"&&!!cid();
+const lastDrive=()=>LS.get("mt.lastDrive")||"";
+const tok=()=>{try{const t=JSON.parse(LS.get("mt.tok"));return t&&t.exp>Date.now()+60000?t.t:""}catch(x){return ""}};
+const when=iso=>new Date(iso).toLocaleString("en-IN",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"});
+function backupLine(){return driveOn()?"Automatic Google Drive backup is on. "+(lastDrive()?"Last backup "+when(lastDrive())+".":"No backup yet."):"Automatic Google Drive backup is off. Set it up so you never lose your data."}
+function homeBanner(){if(!driveOn())return `<button class="banner" style="width:100%;text-align:left" id="openbk">Turn on automatic Google Drive backup →</button>`;
+  const ld=lastDrive(),days=ld?(Date.now()-new Date(ld))/864e5:99;
+  return days>2?`<button class="banner" style="width:100%;text-align:left" id="bknow">Last Drive backup ${ld?Math.floor(days)+" days ago":"never"}. Tap to back up now.</button>`:""}
+function setDriveMsg(m){driveMsg=m;const e=$("#dmsg");if(e)e.textContent=m}
+function loadGsi(){if(!gsi)gsi=new Promise((ok,no)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return ok();const sc=document.createElement("script");sc.src="https://accounts.google.com/gsi/client";sc.async=true;sc.onload=()=>ok();sc.onerror=()=>{gsi=null;no(new Error("Couldn't load Google sign-in. Check your internet."))};document.head.appendChild(sc)});
+  return gsi.then(()=>{if(!tokenClient&&cid())tokenClient=google.accounts.oauth2.initTokenClient({client_id:cid(),scope:SCOPE,callback:onTok,error_callback:e=>{pending=null;setDriveMsg("Google sign-in was closed or blocked"+(e&&e.type?" ("+e.type+")":"")+". Tap the button again.")}})})}
+function onTok(r){if(!r||r.error){pending=null;setDriveMsg("Google sign-in failed"+(r&&r.error?": "+r.error:"")+".");return}
+  LS.set("mt.tok",JSON.stringify({t:r.access_token,exp:Date.now()+(+r.expires_in||3600)*1000}));LS.set("mt.driveOn","1");const p=pending;pending=null;if(p)p()}
+function withTok(fn,consent){if(tok())return fn();if(!cid())return openBackup();
+  if(!tokenClient){setDriveMsg("Google sign-in is loading. Tap again in a moment.");loadGsi().catch(x=>setDriveMsg(x.message));return}
+  pending=fn;tokenClient.requestAccessToken({prompt:consent?"consent":""})}
+async function gfetch(url,opt={}){const r=await fetch(url,{...opt,headers:{Authorization:"Bearer "+tok(),...(opt.headers||{})}});
+  if(r.status===401){LS.set("mt.tok",null);throw new Error("Google sign-in expired. Tap Back up now.")}
+  if(!r.ok)throw new Error("Google Drive error "+r.status+". "+(await r.text()).slice(0,120));return r}
+async function driveList(){const r=await gfetch(DAPI+"?spaces=appDataFolder&pageSize=200&orderBy=name%20desc&fields=files(id,name,modifiedTime)");
+  return ((await r.json()).files||[]).filter(f=>/^money-backup-\d{4}-\d{2}-\d{2}\.json$/.test(f.name))}
+async function driveBackup(){if(driveBusy)return;driveBusy=true;setDriveMsg("Backing up to Google Drive…");
+  try{const name="money-backup-"+today()+".json",data=backupText(),files=await driveList(),same=files.find(f=>f.name===name);
+    if(same)await gfetch(UAPI+"/"+encodeURIComponent(same.id)+"?uploadType=media",{method:"PATCH",headers:{"Content-Type":"application/json"},body:data});
+    else{const b="mtb"+Date.now();await gfetch(UAPI+"?uploadType=multipart",{method:"POST",headers:{"Content-Type":"multipart/related; boundary="+b},
+      body:"--"+b+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+JSON.stringify({name,parents:["appDataFolder"]})+"\r\n--"+b+"\r\nContent-Type: application/json\r\n\r\n"+data+"\r\n--"+b+"--"})}
+    for(const f of (same?files:[{name},...files]).slice(KEEP))if(f.id)await gfetch(DAPI+"/"+encodeURIComponent(f.id),{method:"DELETE"});
+    LS.set("mt.lastDrive",new Date().toISOString());LS.set("mt.lastDriveDay",today());needTap=false;setDriveMsg("Backed up to Google Drive just now.");render()}
+  catch(x){setDriveMsg(x.message)}driveBusy=false}
+function scheduleDrive(){if(!driveOn()||!tok())return;clearTimeout(bt);bt=setTimeout(driveBackup,20000)}
+function autoBackup(){snapshot(false);if(!driveOn()||LS.get("mt.lastDriveDay")===today()||!navigator.onLine)return;if(tok())driveBackup();else needTap=true}
+document.addEventListener("click",e=>{if(needTap&&tokenClient&&!tok()&&!e.target.closest("#b-conn,#b-list,#bknow,[data-drest]")){needTap=false;pending=driveBackup;tokenClient.requestAccessToken({prompt:""})}},true);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")autoBackup()});
+async function driveFiles(box){box.innerHTML='<p class="sub">Loading your Drive backups…</p>';
+  try{const fs=await driveList();box.innerHTML=fs.length?fs.map(f=>`<div class="row"><div class="grow">${esc(dLabel(f.name.slice(13,23)))}<div class="sub">saved ${esc(when(f.modifiedTime))}</div></div><button type="button" class="ghost small" data-drest="${esc(f.id)}">Restore</button></div>`).join(""):'<p class="sub">No Drive backups yet.</p>'}
+  catch(x){box.innerHTML=`<p class="sub">${esc(x.message)}</p>`}}
+const sure=b=>{if(b.dataset.sure)return true;b.dataset.sure=1;b.textContent="Tap again to replace all data";return false};
+function openBackup(){const on=driveOn(),ss=snaps();
+  openSheet(head("Backup &amp; restore")+`
+  <h2 style="margin-top:4px">Google Drive, automatic</h2>
+  <p class="sub">${esc(backupLine())}${on?" It backs up once a day when you open the app, and again after changes while you're signed in. The last "+KEEP+" days are kept in a private app folder in your Drive.":""}</p>
+  <label for="b-cid">Google OAuth Client ID</label><input id="b-cid" autocomplete="off" spellcheck="false" value="${esc(cid())}" placeholder="1234-abc.apps.googleusercontent.com">
+  <div class="chips" style="flex-wrap:wrap;margin-top:10px"><button type="button" id="b-save">Save Client ID</button>${cid()?`<button type="button" id="b-conn">${on?"Back up now":"Connect Google Drive"}</button>`:""}${on?`<button type="button" id="b-list">Restore from Drive</button><button type="button" id="b-off">Turn off</button>`:""}</div>
+  <p class="sub" id="dmsg" role="status">${esc(driveMsg)}</p><div id="b-files"></div>
+  <h2>Copies on this phone</h2><p class="sub">A copy from each of the last 7 days, to undo a mistake.</p>
+  ${Object.keys(ss).sort().reverse().map(k=>`<div class="row"><div class="grow">${esc(dLabel(k))}<div class="sub">${Object.keys((ss[k].data&&ss[k].data.txns)||{}).length} entries</div></div><button type="button" class="ghost small" data-snap="${esc(k)}">Restore</button></div>`).join("")||'<p class="sub">No copies yet.</p>'}
+  <h2>Files</h2><div class="chips" style="flex-wrap:wrap"><button type="button" id="bk">Download backup</button><button type="button" id="csvf">Download CSV</button><button type="button" id="rs">Restore from file</button></div>
+  <input type="file" id="rsf" accept=".json,application/json" hidden><p class="sub" id="rsm" role="status"></p>`,async()=>{});
+  if(cid())loadGsi().catch(x=>setDriveMsg(x.message));
+  $("#sheet").onclick=e=>{const b=e.target.closest("button");if(!b)return;
+    if(b.id==="b-save"){const v=$("#b-cid").value.trim();if(!/\.apps\.googleusercontent\.com$/.test(v))return setDriveMsg("That doesn't look like a Client ID. It ends with .apps.googleusercontent.com");
+      if(v!==cid()){LS.set("mt.clientId",v);LS.set("mt.tok",null);LS.set("mt.driveOn",null);tokenClient=null}setDriveMsg("Client ID saved. Now tap Connect Google Drive.");loadGsi().then(openBackup,x=>{driveMsg=x.message;openBackup()})}
+    else if(b.id==="b-conn")withTok(driveBackup,!driveOn());
+    else if(b.id==="b-list")withTok(()=>driveFiles($("#b-files")));
+    else if(b.id==="b-off"){const t=tok();try{if(t&&window.google)google.accounts.oauth2.revoke(t,()=>{})}catch(x){}LS.set("mt.tok",null);LS.set("mt.driveOn",null);setDriveMsg("Drive backup turned off. Your old Drive backups are kept.");openBackup();render()}
+    else if(b.dataset.drest){if(!sure(b))return;const id=b.dataset.drest;withTok(async()=>{try{const r=await gfetch(DAPI+"/"+encodeURIComponent(id)+"?alt=media");setDriveMsg("Restored "+applyBackup(await r.text())+" entries from Drive.")}catch(x){setDriveMsg(x.message)}})}
+    else if(b.dataset.snap){if(!sure(b))return;const c=snaps()[b.dataset.snap];if(c){applyBackup(JSON.stringify(c.data));b.textContent="Restored"}}}}
+
 async function init(){db=localDB;persist();try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(x){}
-  COLS.forEach(c=>db.collection(c).onSnapshot(s=>{const o={};s.docs.forEach(d=>{o[d.id]={...d.data(),id:d.id}});S[c]=o;ready=true;render()}))}
+  COLS.forEach(c=>db.collection(c).onSnapshot(s=>{const o={};s.docs.forEach(d=>{o[d.id]={...d.data(),id:d.id}});S[c]=o;ready=true;render()}));
+  if(cid())loadGsi().catch(()=>{});autoBackup()}
 init();
 if("serviceWorker" in navigator&&window.isSecureContext&&location.protocol!=="file:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
